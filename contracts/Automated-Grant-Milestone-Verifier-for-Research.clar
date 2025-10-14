@@ -7,6 +7,11 @@
 (define-constant ERR_MILESTONE_NOT_VERIFIED (err u105))
 (define-constant ERR_GRANT_COMPLETED (err u106))
 
+(define-constant ERR_NO_EVIDENCE_SUBMITTED (err u107))
+(define-constant ERR_DISPUTE_ALREADY_EXISTS (err u108))
+(define-constant ERR_DISPUTE_NOT_FOUND (err u109))
+(define-constant ERR_DISPUTE_ALREADY_RESOLVED (err u110))
+
 (define-map grants
   { grant-id: uint }
   {
@@ -222,4 +227,93 @@
 
 (define-read-only (get-total-grants)
   (var-get grant-counter)
+)
+
+(define-map disputes
+  { dispute-id: uint }
+  {
+    grant-id: uint,
+    milestone-id: uint,
+    researcher: principal,
+    reason: (string-utf8 300),
+    filed-at: uint,
+    is-resolved: bool,
+    resolution: (optional (string-utf8 300)),
+    resolved-at: (optional uint),
+    outcome: (optional bool)
+  }
+)
+
+(define-data-var dispute-counter uint u0)
+
+(define-public (file-dispute 
+  (grant-id uint) 
+  (milestone-id uint) 
+  (reason (string-utf8 300))
+)
+  (let
+    (
+      (grant (unwrap! (map-get? grants { grant-id: grant-id }) ERR_NOT_FOUND))
+      (milestone (unwrap! (map-get? milestones { grant-id: grant-id, milestone-id: milestone-id }) ERR_NOT_FOUND))
+      (dispute-id (+ (var-get dispute-counter) u1))
+    )
+    (asserts! (is-eq tx-sender (get researcher grant)) ERR_UNAUTHORIZED)
+    (asserts! (is-some (get evidence-hash milestone)) ERR_NO_EVIDENCE_SUBMITTED)
+    (asserts! (not (get is-verified milestone)) ERR_ALREADY_EXISTS)
+    
+    (map-set disputes
+      { dispute-id: dispute-id }
+      {
+        grant-id: grant-id,
+        milestone-id: milestone-id,
+        researcher: (get researcher grant),
+        reason: reason,
+        filed-at: stacks-block-height,
+        is-resolved: false,
+        resolution: none,
+        resolved-at: none,
+        outcome: none
+      }
+    )
+    
+    (var-set dispute-counter dispute-id)
+    (ok dispute-id)
+  )
+)
+
+(define-public (resolve-dispute 
+  (dispute-id uint) 
+  (approve bool) 
+  (resolution (string-utf8 300))
+)
+  (let
+    (
+      (dispute (unwrap! (map-get? disputes { dispute-id: dispute-id }) ERR_DISPUTE_NOT_FOUND))
+    )
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_UNAUTHORIZED)
+    (asserts! (not (get is-resolved dispute)) ERR_DISPUTE_ALREADY_RESOLVED)
+    
+    (map-set disputes
+      { dispute-id: dispute-id }
+      (merge dispute {
+        is-resolved: true,
+        resolution: (some resolution),
+        resolved-at: (some stacks-block-height),
+        outcome: (some approve)
+      })
+    )
+    
+    (if approve
+      (verify-milestone (get grant-id dispute) (get milestone-id dispute))
+      (ok true)
+    )
+  )
+)
+
+(define-read-only (get-dispute (dispute-id uint))
+  (map-get? disputes { dispute-id: dispute-id })
+)
+
+(define-read-only (get-total-disputes)
+  (var-get dispute-counter)
 )
