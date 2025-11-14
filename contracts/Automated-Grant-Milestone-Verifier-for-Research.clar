@@ -317,3 +317,99 @@
 (define-read-only (get-total-disputes)
   (var-get dispute-counter)
 )
+
+(define-constant ERR_EXTENSION_NOT_FOUND (err u111))
+(define-constant ERR_EXTENSION_ALREADY_RESOLVED (err u112))
+(define-constant ERR_MILESTONE_ALREADY_VERIFIED (err u113))
+
+(define-map extension-requests
+  { extension-id: uint }
+  {
+    grant-id: uint,
+    milestone-id: uint,
+    researcher: principal,
+    requested-blocks: uint,
+    justification: (string-utf8 300),
+    filed-at: uint,
+    is-resolved: bool,
+    approved: (optional bool),
+    verifier-note: (optional (string-utf8 200)),
+    resolved-at: (optional uint),
+    resolved-by: (optional principal)
+  }
+)
+
+(define-data-var extension-counter uint u0)
+
+(define-public (request-milestone-extension
+  (grant-id uint)
+  (milestone-id uint)
+  (requested-blocks uint)
+  (justification (string-utf8 300))
+)
+  (let
+    (
+      (grant (unwrap! (map-get? grants { grant-id: grant-id }) ERR_NOT_FOUND))
+      (milestone (unwrap! (map-get? milestones { grant-id: grant-id, milestone-id: milestone-id }) ERR_NOT_FOUND))
+      (extension-id (+ (var-get extension-counter) u1))
+    )
+    (asserts! (is-eq tx-sender (get researcher grant)) ERR_UNAUTHORIZED)
+    (asserts! (not (get is-verified milestone)) ERR_MILESTONE_ALREADY_VERIFIED)
+    (asserts! (> requested-blocks u0) ERR_INVALID_PARAMS)
+    (asserts! (<= requested-blocks u4320) ERR_INVALID_PARAMS)
+    
+    (map-set extension-requests
+      { extension-id: extension-id }
+      {
+        grant-id: grant-id,
+        milestone-id: milestone-id,
+        researcher: (get researcher grant),
+        requested-blocks: requested-blocks,
+        justification: justification,
+        filed-at: stacks-block-height,
+        is-resolved: false,
+        approved: none,
+        verifier-note: none,
+        resolved-at: none,
+        resolved-by: none
+      }
+    )
+    (var-set extension-counter extension-id)
+    (ok extension-id)
+  )
+)
+
+(define-public (resolve-extension-request
+  (extension-id uint)
+  (approve bool)
+  (verifier-note (string-utf8 200))
+)
+  (let
+    (
+      (request (unwrap! (map-get? extension-requests { extension-id: extension-id }) ERR_EXTENSION_NOT_FOUND))
+      (verifier-data (unwrap! (map-get? verifiers { verifier: tx-sender }) ERR_UNAUTHORIZED))
+    )
+    (asserts! (get is-authorized verifier-data) ERR_UNAUTHORIZED)
+    (asserts! (not (get is-resolved request)) ERR_EXTENSION_ALREADY_RESOLVED)
+    
+    (map-set extension-requests
+      { extension-id: extension-id }
+      (merge request {
+        is-resolved: true,
+        approved: (some approve),
+        verifier-note: (some verifier-note),
+        resolved-at: (some stacks-block-height),
+        resolved-by: (some tx-sender)
+      })
+    )
+    (ok approve)
+  )
+)
+
+(define-read-only (get-extension-request (extension-id uint))
+  (map-get? extension-requests { extension-id: extension-id })
+)
+
+(define-read-only (get-total-extension-requests)
+  (var-get extension-counter)
+)
